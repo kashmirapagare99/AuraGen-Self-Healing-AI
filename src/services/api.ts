@@ -49,6 +49,58 @@ export interface InteractionContextInput {
   events: readonly FrictionEvent[];
 }
 
+export interface ApiRequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+const defaultRequestTimeoutMs = 10_000;
+const configuredApiBaseUrl = process.env.NEXT_PUBLIC_AURAGEN_API_BASE_URL?.replace(
+  /\/+$/,
+  ""
+);
+const legacyAdaptiveEndpoint = process.env.NEXT_PUBLIC_AURAGEN_ADAPTIVE_API_URL?.replace(
+  /\/+$/,
+  ""
+);
+const baseApiUrl =
+  configuredApiBaseUrl ??
+  legacyAdaptiveEndpoint?.replace(/\/api\/adaptive-ui$/, "");
+const adaptiveEndpoint = configuredApiBaseUrl
+  ? `${configuredApiBaseUrl}/api/adaptive-ui`
+  : legacyAdaptiveEndpoint;
+
+function createRequestSignal({
+  signal,
+  timeoutMs = defaultRequestTimeoutMs,
+}: ApiRequestOptions = {}): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const abortFromCaller = () => controller.abort(signal?.reason);
+
+  if (signal?.aborted) {
+    abortFromCaller();
+  } else {
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
+  }
+
+  const timeoutId = globalThis.setTimeout(() => {
+    const timeoutError = new Error("The API request timed out.");
+    timeoutError.name = "TimeoutError";
+    controller.abort(timeoutError);
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      globalThis.clearTimeout(timeoutId);
+      signal?.removeEventListener("abort", abortFromCaller);
+    },
+  };
+}
+
 export function sanitizeInteractionContextRequest(
   request: InteractionContextInput
 ): InteractionContextRequest {
@@ -121,43 +173,44 @@ export function createMockAdaptiveUIResponse(
 }
 
 export async function requestAdaptiveUI(
-  request: InteractionContextInput
+  request: InteractionContextInput,
+  options?: ApiRequestOptions
 ): Promise<AdaptiveUIResponse> {
   const validatedRequest = sanitizeInteractionContextRequest(request);
 
-  const endpoint = process.env.NEXT_PUBLIC_AURAGEN_ADAPTIVE_API_URL;
-  if (!endpoint) {
+  if (!adaptiveEndpoint) {
     return createMockAdaptiveUIResponse(validatedRequest);
   }
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(validatedRequest),
-  });
-  if (!response.ok) {
-    throw new Error(
-      `Adaptive UI service request failed with status ${response.status}`
-    );
-  }
+  const requestSignal = createRequestSignal(options);
+  try {
+    const response = await fetch(adaptiveEndpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validatedRequest),
+      signal: requestSignal.signal,
+    });
+    if (!response.ok) {
+      throw new Error(
+        `Adaptive UI service request failed with status ${response.status}`
+      );
+    }
 
-  const responseBody: unknown = await response.json();
-  const validatedResponse = adaptiveUIResponseSchema.safeParse(responseBody);
-  if (!validatedResponse.success) {
-    throw new Error(
-      `Adaptive UI service returned an invalid response: ${validatedResponse.error.issues
-        .map((issue) => issue.message)
-        .join("; ")}`
-    );
-  }
+    const responseBody: unknown = await response.json();
+    const validatedResponse = adaptiveUIResponseSchema.safeParse(responseBody);
+    if (!validatedResponse.success) {
+      throw new Error(
+        `Adaptive UI service returned an invalid response: ${validatedResponse.error.issues
+          .map((issue) => issue.message)
+          .join("; ")}`
+      );
+    }
 
-  return validatedResponse.data;
+    return validatedResponse.data;
+  } finally {
+    requestSignal.cleanup();
+  }
 }
-
-const baseApiUrl = process.env.NEXT_PUBLIC_AURAGEN_ADAPTIVE_API_URL?.replace(
-  "/api/adaptive-ui",
-  ""
-);
 
 const suggestionSchema = z.object({
   title: z.string().min(1).max(80),
@@ -261,7 +314,8 @@ export const outcomeRequestSchema = z.object({
 export type OutcomeRequest = z.infer<typeof outcomeRequestSchema>;
 
 export async function reportOutcome(
-  outcome: OutcomeRequest
+  outcome: OutcomeRequest,
+  options?: ApiRequestOptions
 ): Promise<boolean> {
   if (!baseApiUrl) return false;
 
@@ -279,17 +333,23 @@ export async function reportOutcome(
     );
   }
 
-  const response = await fetch(`${baseApiUrl}/api/metrics/outcome`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(validatedOutcome.data),
-  });
+  const requestSignal = createRequestSignal(options);
+  try {
+    const response = await fetch(`${baseApiUrl}/api/metrics/outcome`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validatedOutcome.data),
+      signal: requestSignal.signal,
+    });
 
-  if (!response.ok) {
-    throw new Error(
-      `Outcome metrics request failed with status ${response.status}`
-    );
+    if (!response.ok) {
+      throw new Error(
+        `Outcome metrics request failed with status ${response.status}`
+      );
+    }
+
+    return true;
+  } finally {
+    requestSignal.cleanup();
   }
-
-  return true;
 }

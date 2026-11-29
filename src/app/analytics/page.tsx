@@ -242,7 +242,7 @@ export default function AnalyticsPage() {
               </p>
             ) : (
               <p className="text-sm text-slate-500">
-                Backend not connected. Set NEXT_PUBLIC_AURAGEN_ADAPTIVE_API_URL to enable.
+                Backend not connected. Set NEXT_PUBLIC_AURAGEN_API_BASE_URL to enable.
               </p>
             )}
 

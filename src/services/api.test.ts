@@ -47,6 +47,7 @@ describe("adaptive UI mock service", () => {
 
 describe("optional backend API integration", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.resetModules();
@@ -221,5 +222,151 @@ describe("optional backend API integration", () => {
     await expect(requestMetricsSummary()).rejects.toThrow(
       "Metrics summary request failed with status 503"
     );
+  });
+
+  it("builds every endpoint from the new API base URL ahead of the legacy setting", async () => {
+    vi.stubEnv("NEXT_PUBLIC_AURAGEN_API_BASE_URL", "http://new-backend.test/");
+    vi.stubEnv(
+      "NEXT_PUBLIC_AURAGEN_ADAPTIVE_API_URL",
+      "http://legacy-backend.test/api/adaptive-ui"
+    );
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.resetModules();
+
+    const api = await import("./api");
+    const adaptiveResponse = api.createMockAdaptiveUIResponse({
+      score: 50,
+      events: [],
+    });
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(adaptiveResponse), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            summary: "A short summary.",
+            suggestions: [
+              { title: "One", detail: "First suggestion.", priority: "low", category: "form", action: "none" },
+              { title: "Two", detail: "Second suggestion.", priority: "low", category: "form", action: "none" },
+              { title: "Three", detail: "Third suggestion.", priority: "low", category: "form", action: "none" },
+            ],
+            source: "rules",
+            provider: "rules",
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            adaptations: {
+              total: 0,
+              averageScore: null,
+              byReason: {},
+              bySource: {},
+            },
+            outcomes: {
+              total: 0,
+              averageBeforeScore: null,
+              averageAfterScore: null,
+              improved: 0,
+            },
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    const context = { score: 50, events: [] };
+    await api.requestAdaptiveUI(context);
+    await api.requestInsights(context);
+    await api.requestMetricsSummary();
+    await api.reportOutcome({
+      reason: "general",
+      mode: "wizard",
+      beforeScore: 50,
+      afterScore: 30,
+    });
+
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      "http://new-backend.test/api/adaptive-ui",
+      "http://new-backend.test/api/insights",
+      "http://new-backend.test/api/metrics/summary",
+      "http://new-backend.test/api/metrics/outcome",
+    ]);
+  });
+
+  it("aborts adaptive UI requests when the caller's signal is aborted", async () => {
+    vi.stubEnv(
+      "NEXT_PUBLIC_AURAGEN_API_BASE_URL",
+      "http://backend.test"
+    );
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener(
+            "abort",
+            () => reject(signal.reason),
+            { once: true }
+          );
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.resetModules();
+
+    const { requestAdaptiveUI } = await import("./api");
+    const controller = new AbortController();
+    const request = requestAdaptiveUI(
+      { score: 50, events: [] },
+      { signal: controller.signal }
+    );
+    const rejection = expect(request).rejects.toMatchObject({
+      name: "AbortError",
+    });
+
+    controller.abort();
+    await rejection;
+    expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it("aborts outcome reporting when its configured timeout expires", async () => {
+    vi.useFakeTimers();
+    vi.stubEnv(
+      "NEXT_PUBLIC_AURAGEN_API_BASE_URL",
+      "http://backend.test"
+    );
+    const fetchMock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal;
+          signal?.addEventListener(
+            "abort",
+            () => reject(signal.reason),
+            { once: true }
+          );
+        })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    vi.resetModules();
+
+    const { reportOutcome } = await import("./api");
+    const request = reportOutcome(
+      {
+        reason: "general",
+        mode: "wizard",
+        beforeScore: 50,
+        afterScore: 30,
+      },
+      { timeoutMs: 25 }
+    );
+    const rejection = expect(request).rejects.toMatchObject({
+      name: "TimeoutError",
+    });
+
+    await vi.advanceTimersByTimeAsync(25);
+    await rejection;
   });
 });

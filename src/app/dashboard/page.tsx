@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Sparkles,
@@ -230,7 +230,11 @@ export default function DashboardPage() {
               Welcome back to AuraGen Studio
             </h2>
             <p className="text-sm text-slate-200 leading-relaxed">
-              Optional telemetry starts only after consent. Interaction events stay in memory in this browser; backend aggregates update when connected.
+              With consent and a configured backend, adaptive UI and insights
+              requests send a 0–100 score and up to 500 event records (type,
+              timestamp, and optional duration in milliseconds). Outcome
+              reports contain only the reason, mode, and before/after scores.
+              No form values or field identifiers are sent.
             </p>
             <div className="pt-2 flex flex-wrap gap-3">
               <ButtonLink
@@ -271,7 +275,7 @@ export default function DashboardPage() {
                 <CardContent className="space-y-1">
                   <div className="text-2xl font-bold text-slate-900">{metric.value}</div>
                   <div className="flex items-center gap-2 text-xs">
-                    {metric.change && (
+                    {metric.change && !metric.badgeVariant && (
                       <span className="text-slate-500">{metric.change}</span>
                     )}
                     {metric.badgeVariant && metric.change && (
@@ -414,7 +418,7 @@ export default function DashboardPage() {
               </CardContent>
               <CardFooter className="flex justify-between items-center py-3 border-t border-slate-100">
                 <span className="text-xs text-slate-500">
-                  Showing prototype sample activity. Real data updates with form interactions.
+                  Showing illustrative sample activity. Session metrics reflect consented telemetry; application records are not live backend data.
                 </span>
                 <ButtonLink
                   href="/application"
@@ -468,7 +472,7 @@ export default function DashboardPage() {
                 </div>
                 <p className="text-xs text-slate-500">
                   {trackingEnabled
-                    ? "Prototype heuristic; event records contain types and timings only."
+                    ? "With a configured backend, consented requests send the 0–100 score and event type, timestamp, and optional duration. Outcome reports send reason, mode, and before/after scores; no field IDs or form values."
                     : "Tracking is off. Enable optional consent to collect in-memory signals."}
                 </p>
               </CardContent>
@@ -536,36 +540,48 @@ function SessionInsightsPanel({
   events: readonly FrictionEvent[];
   score: number;
 }) {
-  const [requestState, setRequestState] = useState<{
-    events: readonly FrictionEvent[];
-    result: InsightsResponse | null;
-    error: string | null;
-  } | null>(null);
-  const currentState =
-    active && requestState?.events === events ? requestState : null;
-  const insights = currentState?.result ?? null;
-  const insightsError = currentState?.error ?? null;
-  const loadingInsights = active && !currentState;
+  type RequestState =
+    | { status: "loading" }
+    | { status: "success"; result: InsightsResponse }
+    | { status: "unavailable" }
+    | { status: "error"; message: string };
+
+  const latestRequest = useRef({ events, score });
+  const [requestState, setRequestState] = useState<RequestState | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    if (!active || events.length === 0) return;
+    latestRequest.current = { events, score };
+  }, [events, score]);
+
+  useEffect(() => {
+    if (!active) return;
 
     let current = true;
     const controller = new AbortController();
+    const request = latestRequest.current;
+    if (request.events.length === 0) return;
+
+    setRequestState({ status: "loading" });
     const timeout = window.setTimeout(() => {
       const fetchInsights = async () => {
         try {
           const result = await requestInsights(
-            { score, events },
+            { score: request.score, events: request.events },
             controller.signal
           );
-          if (current) setRequestState({ events, result, error: null });
+          if (current) {
+            setRequestState(
+              result
+                ? { status: "success", result }
+                : { status: "unavailable" }
+            );
+          }
         } catch (error) {
           if (current && !(error instanceof Error && error.name === "AbortError")) {
             setRequestState({
-              events,
-              result: null,
-              error: getErrorMessage(error),
+              status: "error",
+              message: getErrorMessage(error),
             });
           }
         }
@@ -579,7 +595,12 @@ function SessionInsightsPanel({
       window.clearTimeout(timeout);
       controller.abort();
     };
-  }, [active, events, score]);
+  }, [active, retryCount]);
+
+  const insights =
+    requestState?.status === "success" ? requestState.result : null;
+  const loadingInsights =
+    active && (!requestState || requestState.status === "loading");
 
   return (
     <Card>
@@ -602,10 +623,20 @@ function SessionInsightsPanel({
       <CardContent className="space-y-3">
         {loadingInsights ? (
           <p className="text-sm text-slate-500">Loading insights...</p>
-        ) : insightsError ? (
-          <p className="text-sm text-rose-700" role="alert">
-            Unable to load insights: {insightsError}
-          </p>
+        ) : requestState?.status === "error" ? (
+          <div className="space-y-2">
+            <p className="text-sm text-rose-700" role="alert">
+              Unable to load insights: {requestState.message}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setRetryCount((count) => count + 1)}
+            >
+              Retry
+            </Button>
+          </div>
         ) : insights ? (
           <>
             <p className="text-sm text-slate-700">{insights.summary}</p>
@@ -638,15 +669,12 @@ function SessionInsightsPanel({
               ))}
             </div>
           </>
+        ) : requestState?.status === "unavailable" ? (
+          <p className="text-sm text-slate-500">
+            Insights are unavailable because no backend API is configured.
+          </p>
         ) : active ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => window.location.reload()}
-          >
-            Refresh Insights
-          </Button>
+          <p className="text-sm text-slate-500">Preparing session insights...</p>
         ) : (
           <p className="text-sm text-slate-500">
             Enable tracking and interact with the form to generate insights.

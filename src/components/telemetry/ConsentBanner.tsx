@@ -19,13 +19,14 @@ export function ConsentBanner() {
             Optional interaction tracking
           </h2>
           <p className="text-xs leading-relaxed text-slate-600">
-            When enabled, AuraGen keeps interaction types and elapsed times in
-            this browser session. If the optional backend is configured, only
-            allowlisted event types, timings, prototype scores, and outcome
-            reason/mode are sent. Field identifiers, descriptions, typed values,
-            and personal or financial information are never sent. Turning
-            tracking off clears this session’s events and stops new telemetry
-            requests.
+            When enabled, AuraGen keeps events in this browser session. If a
+            backend is configured, adaptive UI and insights requests send a
+            0–100 score and up to 500 events, each with a type, timestamp, and
+            optional duration in milliseconds. An outcome report sends only its
+            reason, mode, before score, and after score. Metrics-summary requests
+            have no telemetry body. Field IDs, descriptions, typed values, and
+            personal or financial information are not sent. Turning tracking
+            off clears this session’s events and stops new telemetry requests.
           </p>
         </div>
         <label className="inline-flex shrink-0 items-center gap-2 text-sm font-medium text-slate-700">
