@@ -11,11 +11,11 @@ export const financialFormSchema = z.object({
   // Section B: Financial Information
   employmentStatus: z.enum(
     ["employed", "self_employed", "unemployed", "retired", "student"],
-    { errorMap: () => ({ message: "Please select an employment status" }) }
+    { error: "Please select an employment status" }
   ),
   employmentType: z.enum(
     ["full_time", "part_time", "contract", "freelance"],
-    { errorMap: () => ({ message: "Please select an employment type" }) }
+    { error: "Please select an employment type" }
   ),
   monthlyIncome: z.coerce.number().min(500, "Monthly income must be at least $500"),
   existingObligations: z.coerce.number().min(0, "Existing obligations cannot be negative"),
@@ -23,7 +23,7 @@ export const financialFormSchema = z.object({
   // Section C: Application Details
   applicationType: z.enum(
     ["personal_loan", "business_credit", "mortgage", "auto_refinance"],
-    { errorMap: () => ({ message: "Please select an application type" }) }
+    { error: "Please select an application type" }
   ),
   requestedAmount: z.coerce.number().min(1000, "Requested amount must be at least $1,000"),
   applicationPurpose: z.string().min(10, "Please provide at least 10 characters explaining your purpose"),
@@ -45,7 +45,7 @@ export const defaultFormData: FinancialFormData = {
   employmentStatus: "employed",
   employmentType: "full_time",
   monthlyIncome: 5000,
-  existingObligations: 500,
+  existingObligations: 800,
   applicationType: "personal_loan",
   requestedAmount: 15000,
   applicationPurpose: "",

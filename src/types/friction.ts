@@ -37,7 +37,6 @@ export interface FrictionState {
 }
 
 export interface FrictionScoringWeights {
-  [key: string]: any;
   repeatedClick: number;
   validationError: number;
   extendedHesitation: number;

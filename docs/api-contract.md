@@ -14,8 +14,11 @@ http://127.0.0.1:4000/api/adaptive-ui
 
 The frontend uses that URL for adaptive UI requests and derives the service
 base URL for `/api/insights`, `/api/metrics/summary`, and
-`/api/metrics/outcome`. No Flask backend is included in this repository. Do not
-put credentials or secrets in this public client-side variable.
+`/api/metrics/outcome`. This repository currently contains two Flask
+implementations, under `app/` and `backend/app/`; they overlap but are not
+identical, and neither is designated canonical. See the root README and
+`backend/docs/API.md` for their setup and endpoint notes. Do not put credentials
+or secrets in this public client-side variable.
 
 ## Adaptive UI
 
