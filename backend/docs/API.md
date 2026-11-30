@@ -144,6 +144,9 @@ Messages from the server:
 
 Connections from origins that are not in `CORS_ORIGINS` are closed.
 
+Every message counts toward the same per-client rate limit as the HTTP routes. Over the limit the
+server answers with an `error` message and keeps the connection open.
+
 ## Trying it from the command line
 
 ```

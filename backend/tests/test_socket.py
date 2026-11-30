@@ -53,3 +53,27 @@ def test_other_origins_are_closed(server_url):
             ws.receive(timeout=5)
     except ConnectionError:
         pass
+
+
+def test_socket_messages_are_rate_limited(make_app):
+    app = make_app(rate_limit_per_min=2)
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    request = json.dumps({"type": "interaction_context", "payload": {"score": 1, "events": []}})
+    try:
+        ws = Client.connect(f"ws://127.0.0.1:{server.server_port}/ws")
+        receive(ws)
+
+        for _ in range(2):
+            ws.send(request)
+            assert receive(ws)["type"] == "adaptive_ui"
+
+        ws.send(request)
+        reply = receive(ws)
+        assert reply["type"] == "error"
+        assert "Too many requests" in reply["payload"]["message"]
+        # only the two allowed messages reached the service
+        assert app.store.summary()["adaptations"]["total"] == 2
+        ws.close()
+    finally:
+        server.shutdown()

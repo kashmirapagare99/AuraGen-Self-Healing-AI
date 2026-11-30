@@ -36,6 +36,7 @@ def adaptive_socket(ws):
         return
 
     ws.send(json.dumps({"type": "status", "payload": {"status": "connected"}}))
+    client = request.remote_addr or "unknown"
     while True:
         try:
             raw = ws.receive()
@@ -43,5 +44,11 @@ def adaptive_socket(ws):
             break
         if raw is None:
             break
-        reply = reply_for(raw, current_app.service, current_app.store)
+
+        # messages share the per client budget with the http routes
+        wait = current_app.limiter.check(client)
+        if wait:
+            reply = {"type": "error", "payload": {"message": f"Too many requests, retry in {wait} seconds"}}
+        else:
+            reply = reply_for(raw, current_app.service, current_app.store)
         ws.send(json.dumps(reply))
