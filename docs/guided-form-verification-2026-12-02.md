@@ -1,14 +1,9 @@
-\# Guided-form verification — 2 December 2026
+# Guided-form verification — 2 December 2026
 
-
-
-\- Guided form opened from `/application`: \[observed result]
-
-\- Original values appeared in the guided form: \[field names and sample values]
-
-\- After selecting Return to original form: \[edited field, before → after,
-
-&#x20; and whether the second field retained its value]
+- Starting form — `/application` showed 13 of 13 required fields completed.
+- Guided form opened from `/application` — pending verification.
+- Original values appeared in the guided form — pending verification of the two field names and values.
+- After selecting **Return to original form** — pending verification of the edited field’s before and after values and whether the second field kept its value.
 
 
 
