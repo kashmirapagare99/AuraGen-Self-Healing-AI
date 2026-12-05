@@ -48,7 +48,7 @@ def adaptive_socket(ws):
         # messages share the per client budget with the http routes
         wait = current_app.limiter.check(client)
         if wait:
-            reply = {"type": "error", "payload": {"message": f"Too many requests, retry in {wait} seconds"}}
+            reply = {"type": "error", "payload": {"message": f"Too many requests, retry in {wait} second{'s' if wait != 1 else ''}"}}
         else:
             reply = reply_for(raw, current_app.service, current_app.store)
         ws.send(json.dumps(reply))
