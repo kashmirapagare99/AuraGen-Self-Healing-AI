@@ -30,7 +30,7 @@ NEXT_PUBLIC_AURAGEN_ADAPTIVE_API_URL=http://localhost:4000/api/adaptive-ui
 | POST | `/api/insights` | Takes `{score, events}`, returns `{summary, suggestions, source, provider}`: 3 to 5 dashboard suggestions written by the AI from the session counts and the anonymous totals. Falls back to rule-based suggestions |
 | POST | `/api/metrics/outcome` | Stores a before/after score pair (`reason`, `mode`, `beforeScore`, `afterScore`) |
 | GET | `/api/metrics/summary` | Aggregate counts and averages |
-| WS | `/ws` | Send `{"type": "interaction_context", "payload": {...}}`, get `status`, `adaptive_ui` or `error` messages back |
+| WS | `/ws` | Send `{"type": "interaction_context", "payload": {...}}`, get `status`, `adaptive_ui` or `error` messages back. Messages are rate limited like the HTTP routes |
 
 Request and response examples are in [docs/API.md](docs/API.md).
 
