@@ -88,3 +88,8 @@ pytest
 
 ## Backend Overview
 The backend service handles API requests, data processing, and core business logic using Python and Flask.
+
+## Backend Tech Stack
+- Runtime: Python 3.x
+- Framework: Flask
+- Architecture: RESTful JSON API with modular route handling
