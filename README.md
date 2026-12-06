@@ -93,3 +93,8 @@ The backend service handles API requests, data processing, and core business log
 - Runtime: Python 3.x
 - Framework: Flask
 - Architecture: RESTful JSON API with modular route handling
+
+## Backend Setup
+1. Create virtual environment: python -m venv venv
+2. Activate it: .\venv\Scripts\Activate.ps1
+3. Install dependencies: pip install -r requirements.txt
