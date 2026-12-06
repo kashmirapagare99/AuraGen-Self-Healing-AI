@@ -3,3 +3,8 @@ All API endpoints accept and return JSON payloads. Ensure Content-Type is set to
 
 ## Response Format
 Successful responses return HTTP 200 or 201 with structured JSON data. Errors return a descriptive message key.
+
+## Error Handling
+- 400 Bad Request: Missing or invalid input fields
+- 404 Not Found: Invalid route
+- 500 Internal Server Error: Unhandled exception
