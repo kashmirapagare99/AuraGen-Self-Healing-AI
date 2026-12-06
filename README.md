@@ -98,3 +98,6 @@ The backend service handles API requests, data processing, and core business log
 1. Create virtual environment: python -m venv venv
 2. Activate it: .\venv\Scripts\Activate.ps1
 3. Install dependencies: pip install -r requirements.txt
+
+## Running the Server
+Start the local development server on port 4000 or 5000 and verify API availability via the root endpoint.
