@@ -85,3 +85,6 @@ pytest
 
 - `python run.py` uses Flask's development server. For production use a WSGI server with thread support (for example `gunicorn -k gthread run:application`) behind your own authentication, because the API has none.
 - `schemas.py` repeats the frontend's validation rules. If the form fields change, change them in both places.
+
+## Backend Overview
+The backend service handles API requests, data processing, and core business logic using Python and Flask.
