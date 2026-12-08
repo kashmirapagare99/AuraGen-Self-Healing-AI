@@ -150,3 +150,15 @@ withdrawal cannot be recalled by the browser.
 `src/services/websocket.ts` defines and validates typed `adaptive_ui` and
 `status` messages and provides a local stub for subscribers. It opens no
 connection and does not require a server.
+
+## Frontend release coordination
+
+| Backend capability | Current compatible frontend behavior | Coordination needed |
+| --- | --- | --- |
+| Decision provenance | Adaptive requests read `X-Aura-Source`. Missing headers display unknown backend source. | Add negotiated per-decision provider metadata. Health and config describe configured providers. |
+| Context extensions | The wire request contains only score and allowlisted event types and timings. | Approve coarse section and progress metadata before extending strict schemas. |
+| Outcome correlation | An opaque ID deduplicates reports in the open frontend session. | Add server-side correlation and idempotency through a negotiated contract. |
+| Comparable outcomes | The frontend measures equal windows and submits the existing score pair only when both values exist. | Approve durations, counts, progress, completion and explicit incomplete outcomes. |
+| Feedback decisions | The guided form uses local evaluation and the user chooses whether to continue or roll back. | Provide a documented decision enum and response semantics. |
+| Controlled provider selection | Static and local rules run in the browser. LLM trials require a distinct evaluation instance. | Provision isolated storage and a fixed provider configuration. |
+| Benchmark results | The release includes participant trial exports. | Provide verified benchmark results and methodology before introducing a benchmark view. |

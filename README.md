@@ -311,3 +311,13 @@ pytest
 - **Surface Elevation**: Layered white cards with subtle borders (`border-slate-200/80`) and soft shadows (`shadow-card`, `shadow-elevated`).
 - **Typography**: Clean, readable sans-serif typography utilizing Inter.
 - **Accessibility**: Includes high-contrast support, scalable font sizing (`.a11y-large`), dark-mode styling (`.a11y-dark`), and prominent focus outlines (`*:focus-visible`).
+
+## Jury walkthrough and usability evaluation
+
+1. Open **Financial Application**, enable optional tracking, and enter fictional values. Trigger repeated invalid validation attempts to show the guided-layout offer. Accept the offer or choose **Not now**.
+2. Check the guided form and review screen for draft preservation. Stay in the selected mode for the observation window. AuraGen compares equal windows of at most 30 seconds and needs interaction evidence in both. An original-form session shorter than five seconds, an empty window, or a change of mode or route during observation yields an inconclusive result. The score is a behavioral friction proxy.
+3. Return to the original form. Verify that edits remain and focus returns to the heading. Open **Dashboard** for the latest live decision and **Analytics** for the local outcome and CSV. The optional backend receives the existing aggregate score pair when available.
+4. Open **Demo** for isolated scripted interactions. Normal use offers no adaptation. Run repeated clicks or validation errors, accept or decline the offer, and return to the original preview to check the draft. Invalid specification and provider unavailable are deterministic simulated recovery scenarios.
+5. On **Demo**, start an anonymous usability trial. Use the on-screen fictional values and select static or local rules. Adaptive mode offers guidance after two invalid attempts. Complete or end the trial and export CSV before leaving the demo route. LLM trials are disabled pending verification that the evaluation deployment uses its own metrics database, separate from the live deployment. Each record identifies the actual response source, including fallback. Run comparable tasks and record mode order, sample size and testing conditions alongside the export. Scripted and automated runs are excluded from participant results.
+
+The application starts without participant records. Form drafts and trial records stay in memory. The CSV exports trial measurements and excludes the fictional task values.

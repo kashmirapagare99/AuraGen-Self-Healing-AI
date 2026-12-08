@@ -79,7 +79,7 @@ export function Sidebar({ className }: SidebarProps) {
           <div className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Workspaces
           </div>
-          <nav className="space-y-1">
+          <nav aria-label="Workspaces" className="space-y-1">
             {primaryItems.map((item) => {
               const Icon = item.icon;
               const active = isActive(item.href);
@@ -87,6 +87,7 @@ export function Sidebar({ className }: SidebarProps) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
                     "group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150",
                     active
@@ -122,7 +123,7 @@ export function Sidebar({ className }: SidebarProps) {
           <div className="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             Navigation
           </div>
-          <nav className="space-y-1">
+          <nav aria-label="Site navigation" className="space-y-1">
             {secondaryItems.map((item) => {
               const Icon = item.icon;
               const active = isActive(item.href);
@@ -130,6 +131,7 @@ export function Sidebar({ className }: SidebarProps) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
                     "flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-colors",
                     active

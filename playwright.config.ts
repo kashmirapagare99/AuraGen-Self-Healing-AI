@@ -23,6 +23,11 @@ export default defineConfig({
     command: "npm run dev -- --hostname 127.0.0.1 --port 3000",
     url: "http://127.0.0.1:3000",
     reuseExistingServer: !process.env.CI,
+    env: {
+      NEXT_PUBLIC_AURAGEN_API_BASE_URL: process.env.NEXT_PUBLIC_AURAGEN_API_BASE_URL ??
+        process.env.NEXT_PUBLIC_AURAGEN_ADAPTIVE_API_URL?.replace(/\/api\/adaptive-ui\/?$/, "") ??
+        "http://127.0.0.1:4000",
+    },
     timeout: 120_000,
   },
 });
