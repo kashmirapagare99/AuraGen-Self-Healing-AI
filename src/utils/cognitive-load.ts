@@ -83,7 +83,11 @@ export function scoreCognitiveLoad(
   };
   assertConfigIsValid(weights, thresholds);
 
+  const hasOtherFriction = events.some(({ type }) =>
+    type !== "field_time" && type !== "extended_hesitation" && type !== "long_pause"
+  );
   const rawScore = events.reduce((total, event) => {
+    if (event.type === "long_pause" || (event.type === "extended_hesitation" && !hasOtherFriction)) return total;
     const weightKey = eventWeight[event.type];
     return weightKey ? total + weights[weightKey] : total;
   }, 0);

@@ -14,7 +14,6 @@ export function useTelemetry() {
     trackingEnabled,
     events,
     setTrackingEnabled,
-    clearEvents,
     recordEvent,
   } = useTelemetryContext();
   const formRef = useRef<HTMLFormElement>(null);
@@ -81,7 +80,6 @@ export function useTelemetry() {
     trackingEnabled,
     events,
     setTrackingEnabled,
-    clearEvents,
     recordEvent,
     formRef,
   };

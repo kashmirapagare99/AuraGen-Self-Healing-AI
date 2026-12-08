@@ -370,3 +370,44 @@ describe("optional backend API integration", () => {
     await rejection;
   });
 });
+
+it("uses the adaptation response header and recovers offline with an explicit local source", async () => {
+  vi.resetModules();
+  vi.stubEnv("NEXT_PUBLIC_AURAGEN_API_BASE_URL", "http://backend.test");
+  try {
+    const api = await import("./api");
+    const request = { score: 0, events: [] };
+    const layout = api.createMockAdaptiveUIResponse(request);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(layout), {
+        headers: { "X-Aura-Source": "rules" },
+      }))
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...layout, uiSpec: {} })));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(api.requestAdaptiveUI(request)).resolves.toMatchObject({ source: "backend_rules", validation: "valid" });
+    await expect(api.requestAdaptiveUI(request)).resolves.toMatchObject({ source: "local_fallback", uiSpec: layout.uiSpec });
+    await expect(api.requestAdaptiveUI(request)).resolves.toMatchObject({ source: "local_fallback", validation: "invalid_recovered" });
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("rejects evaluation requests even with a distinct backend URL", async () => {
+  vi.stubEnv("NEXT_PUBLIC_AURAGEN_API_BASE_URL", "http://live.example.test");
+  vi.stubEnv("NEXT_PUBLIC_AURAGEN_EVALUATION_API_BASE_URL", "http://evaluation.example.test");
+  vi.resetModules();
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    const { requestAdaptiveUI, supportsIsolatedEvaluation } = await import("./api");
+    expect(supportsIsolatedEvaluation).toBe(false);
+    await expect(requestAdaptiveUI({ score: 0, events: [] }, { isolatedEvaluation: true })).rejects.toThrow("unavailable");
+    expect(fetchMock).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});

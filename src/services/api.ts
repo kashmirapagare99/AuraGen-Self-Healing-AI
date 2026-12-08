@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AdaptationRecord, DecisionSource } from "../types/adaptation";
 import { DEFAULT_ADAPTIVE_UI_SPEC, uiSpecSchema } from "../types/ui-spec";
 import type { FrictionEvent, FrictionEventType } from "../types/friction";
 
@@ -52,6 +53,7 @@ export interface InteractionContextInput {
 export interface ApiRequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  isolatedEvaluation?: boolean;
 }
 
 const defaultRequestTimeoutMs = 10_000;
@@ -69,6 +71,9 @@ const baseApiUrl =
 const adaptiveEndpoint = configuredApiBaseUrl
   ? `${configuredApiBaseUrl}/api/adaptive-ui`
   : legacyAdaptiveEndpoint;
+
+// Re-enable only after the evaluation backend's storage isolation is verified.
+export const supportsIsolatedEvaluation = false;
 
 function createRequestSignal({
   signal,
@@ -172,41 +177,62 @@ export function createMockAdaptiveUIResponse(
   });
 }
 
+export type AdaptiveDecision = AdaptiveUIResponse & {
+  source: DecisionSource;
+  latencyMs: number | null;
+  validation: NonNullable<AdaptationRecord["validation"]>;
+};
+
 export async function requestAdaptiveUI(
   request: InteractionContextInput,
   options?: ApiRequestOptions
-): Promise<AdaptiveUIResponse> {
+): Promise<AdaptiveDecision> {
   const validatedRequest = sanitizeInteractionContextRequest(request);
-
-  if (!adaptiveEndpoint) {
-    return createMockAdaptiveUIResponse(validatedRequest);
+  options?.signal?.throwIfAborted();
+  if (options?.isolatedEvaluation) {
+    throw new Error("An isolated evaluation backend is unavailable.");
   }
+  const endpoint = adaptiveEndpoint;
+  const started = performance.now();
+  let responseReceived = false;
+  const fallback = (
+    validation: AdaptiveDecision["validation"] = "valid"
+  ): AdaptiveDecision => ({
+    ...createMockAdaptiveUIResponse(validatedRequest),
+    source: "local_fallback",
+    latencyMs: endpoint ? Math.round(performance.now() - started) : null,
+    validation,
+  });
+  if (!endpoint) return fallback();
 
   const requestSignal = createRequestSignal(options);
   try {
-    const response = await fetch(adaptiveEndpoint, {
+    const response = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(validatedRequest),
       signal: requestSignal.signal,
     });
-    if (!response.ok) {
-      throw new Error(
-        `Adaptive UI service request failed with status ${response.status}`
-      );
-    }
+    requestSignal.signal.throwIfAborted();
+    if (!response.ok) return fallback();
 
-    const responseBody: unknown = await response.json();
-    const validatedResponse = adaptiveUIResponseSchema.safeParse(responseBody);
-    if (!validatedResponse.success) {
-      throw new Error(
-        `Adaptive UI service returned an invalid response: ${validatedResponse.error.issues
-          .map((issue) => issue.message)
-          .join("; ")}`
-      );
-    }
+    responseReceived = true;
+    const validatedResponse = adaptiveUIResponseSchema.safeParse(await response.json());
+    requestSignal.signal.throwIfAborted();
+    if (!validatedResponse.success) return fallback("invalid_recovered");
 
-    return validatedResponse.data;
+    const reportedSource = response.headers.get("X-Aura-Source");
+    const source = reportedSource === "llm" ? "backend_llm"
+      : reportedSource === "rules" ? "backend_rules" : "backend_unknown";
+    return {
+      ...validatedResponse.data,
+      source,
+      latencyMs: Math.round(performance.now() - started),
+      validation: "valid",
+    };
+  } catch {
+    options?.signal?.throwIfAborted();
+    return fallback(responseReceived && !requestSignal.signal.aborted ? "invalid_recovered" : "valid");
   } finally {
     requestSignal.cleanup();
   }

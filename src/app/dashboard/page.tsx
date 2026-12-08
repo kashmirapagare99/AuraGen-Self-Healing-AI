@@ -34,6 +34,7 @@ import { Badge } from "@/components/ui/Badge";
 import { CognitiveLoadIndicator } from "@/components/telemetry/CognitiveLoadIndicator";
 import { useTelemetryContext } from "@/contexts/TelemetryContext";
 import { useAdaptiveUI } from "@/contexts/AdaptiveUIContext";
+import { decisionSourceLabel } from "@/types/adaptation";
 import {
   requestInsights,
   requestMetricsSummary,
@@ -59,7 +60,9 @@ interface SummaryState {
 
 export default function DashboardPage() {
   const { events, trackingEnabled } = useTelemetryContext();
-  const { beforeScore, reason } = useAdaptiveUI();
+  const { record } = useAdaptiveUI();
+  const beforeScore = record?.baseline?.score ?? null;
+  const reason = record?.reason ?? "general";
   const { score } = useCognitiveLoad();
   const countEvents = (types: string[]) =>
     events.filter((event) => types.includes(event.type)).length;
@@ -257,6 +260,34 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
+
+        <Card role="region" aria-label="Latest live adaptation">
+          <CardHeader>
+            <CardTitle>Latest live adaptation</CardTitle>
+            <CardDescription>Decision details from this session.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {record ? (
+              <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                {[
+                  ["Trigger", record.trigger],
+                  ["Friction signals", record.signals.map((signal) => signal.replaceAll("_", " ")).join(", ") || "None recorded"],
+                  ["Reason", record.reason?.replaceAll("_", " ")],
+                  ["Layout", record.mode?.replaceAll("_", " ")],
+                  ["Decision source", record.source && decisionSourceLabel[record.source]],
+                  ["Latency", record.latencyMs == null ? null : `${record.latencyMs} ms`],
+                  ["Validation", record.validation?.replaceAll("_", " ")],
+                  ["Acceptance", record.acceptance],
+                  ["Local outcome", record.outcome?.replaceAll("_", " ")],
+                  ["Phase", record.phase],
+                  ["Time", new Date(record.timestamp).toLocaleTimeString()],
+                ].map(([name, value]) => (
+                  <div key={name}><dt className="font-medium">{name}</dt><dd className="text-slate-600">{value ?? "Unavailable"}</dd></div>
+                ))}
+              </dl>
+            ) : <p className="text-sm text-slate-600">No adaptation decision recorded in this session.</p>}
+          </CardContent>
+        </Card>
 
         {/* Top KPI Metrics Cards */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">

@@ -32,10 +32,18 @@ export const uiSpecSchema = z
       });
     }
 
-    if (!stepIds.includes("review")) {
+    const review = spec.steps.at(-1);
+    if (review?.id !== "review" || review.fields.length !== 0) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "The UI specification must include a review step",
+        message: "The UI specification must end with an empty review step",
+      });
+    }
+
+    if (spec.steps.some((step) => step.id !== "review" && step.fields.length === 0)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Each input step must contain a field",
       });
     }
 
