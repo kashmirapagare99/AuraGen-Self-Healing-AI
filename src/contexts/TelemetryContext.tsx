@@ -16,7 +16,8 @@ interface TelemetryContextValue {
   trackingEnabled: boolean;
   events: FrictionEvent[];
   setTrackingEnabled: (enabled: boolean) => void;
-  clearEvents: () => void;
+  getConsentStartedAt: () => number | null;
+  getConsentSignal: () => AbortSignal | undefined;
   recordEvent: (type: FrictionEventType, durationMs?: number) => void;
 }
 
@@ -26,17 +27,26 @@ export function TelemetryProvider({ children }: { children: ReactNode }) {
   const [trackingEnabled, setTrackingEnabledState] = useState(false);
   const [events, setEvents] = useState<FrictionEvent[]>([]);
   const trackingEnabledRef = useRef(false);
+  const consentController = useRef<AbortController | null>(null);
+  const consentStartedAt = useRef<number | null>(null);
+  const getConsentStartedAt = useCallback(() => consentStartedAt.current, []);
+  const getConsentSignal = useCallback(() => consentController.current?.signal, []);
 
   const setTrackingEnabled = useCallback((enabled: boolean) => {
+    if (enabled === trackingEnabledRef.current) return;
+    if (enabled) {
+      consentStartedAt.current = Date.now();
+      consentController.current = new AbortController();
+    } else {
+      consentStartedAt.current = null;
+      consentController.current?.abort();
+      consentController.current = null;
+    }
     trackingEnabledRef.current = enabled;
     setTrackingEnabledState(enabled);
     if (!enabled) {
       setEvents([]);
     }
-  }, []);
-
-  const clearEvents = useCallback(() => {
-    setEvents([]);
   }, []);
 
   const recordEvent = useCallback(
@@ -49,7 +59,7 @@ export function TelemetryProvider({ children }: { children: ReactNode }) {
       );
       if (!event) return;
 
-      setEvents((current) => [...current, event]);
+      setEvents((current) => [...current.slice(-999), event]);
     },
     []
   );
@@ -59,10 +69,11 @@ export function TelemetryProvider({ children }: { children: ReactNode }) {
       trackingEnabled,
       events,
       setTrackingEnabled,
-      clearEvents,
+      getConsentStartedAt,
+      getConsentSignal,
       recordEvent,
     }),
-    [trackingEnabled, events, setTrackingEnabled, clearEvents, recordEvent]
+    [trackingEnabled, events, setTrackingEnabled, getConsentStartedAt, getConsentSignal, recordEvent]
   );
 
   return (

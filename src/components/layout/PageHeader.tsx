@@ -25,7 +25,7 @@ export function PageHeader({
     >
       <div className="space-y-1">
         <div className="flex items-center gap-2.5">
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
+          <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
           {badge}
         </div>
         {description && <p className="text-sm text-slate-500 max-w-2xl">{description}</p>}

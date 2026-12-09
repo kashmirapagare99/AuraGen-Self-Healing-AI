@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { eventsInWindow, observationWindowMs } from "@/utils/adaptation-outcome";
 import { useTelemetryContext } from "@/contexts/TelemetryContext";
 import {
   CognitiveLoadConfig,
@@ -12,10 +13,18 @@ export function useCognitiveLoad(
   config: CognitiveLoadConfig = DEFAULT_COGNITIVE_LOAD_CONFIG
 ) {
   const { events, trackingEnabled } = useTelemetryContext();
-  const result = useMemo(
-    () => scoreCognitiveLoad(events, config),
-    [events, config]
-  );
+  const [clock, setClock] = useState(Date.now);
+  useEffect(() => {
+    if (!trackingEnabled) return;
+    const interval = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(interval);
+  }, [trackingEnabled]);
 
-  return { ...result, trackingEnabled };
+  const recentEvents = useMemo(() => {
+    const now = Math.max(clock, events.at(-1)?.timestamp ?? 0);
+    return eventsInWindow(events, now - observationWindowMs, now + 1);
+  }, [clock, events]);
+  const result = useMemo(() => scoreCognitiveLoad(recentEvents, config), [recentEvents, config]);
+
+  return { ...result, recentEvents, trackingEnabled };
 }

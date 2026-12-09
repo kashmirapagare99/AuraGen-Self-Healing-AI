@@ -47,3 +47,19 @@ describe("uiSpecSchema", () => {
     expect(uiSpecSchema.safeParse(invalidSpec).success).toBe(false);
   });
 });
+
+it("rejects a populated or misplaced review and empty input steps", () => {
+  const steps = DEFAULT_ADAPTIVE_UI_SPEC.steps;
+  const review = steps.at(-1)!;
+  const input = steps.slice(0, -1);
+  const field = input[0].fields[0];
+  for (const invalidSteps of [
+    [review, ...input],
+    [...input, { ...review, fields: [field] }].map((step, index) =>
+      index === 0 ? { ...step, fields: step.fields.slice(1) } : step
+    ),
+    [...input, { id: "empty", title: "Empty", fields: [] }, review],
+  ]) {
+    expect(uiSpecSchema.safeParse({ mode: "wizard", steps: invalidSteps }).success).toBe(false);
+  }
+});

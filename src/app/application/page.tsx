@@ -22,6 +22,9 @@ import { useCognitiveLoad } from "@/hooks/useCognitiveLoad";
 import { useFormState } from "@/contexts/FormStateContext";
 import { useAdaptiveUI } from "@/contexts/AdaptiveUIContext";
 import { useTelemetry } from "@/hooks/useTelemetry";
+import { useTelemetryContext } from "@/contexts/TelemetryContext";
+import type { AdaptationRecord } from "@/types/adaptation";
+import { adaptationCooldownMs, baselineDuration, measureObservation } from "@/utils/adaptation-outcome";
 import { getValidationAttemptEventTypes } from "@/utils/telemetry";
 import { requestAdaptiveUI } from "@/services/api";
 import { DEFAULT_ADAPTIVE_UI_SPEC } from "@/types/ui-spec";
@@ -72,17 +75,31 @@ function FieldError({
 
 export default function ApplicationPage() {
   const { formData, updateFormData, resetFormData } = useFormState();
-  const { setAdaptation } = useAdaptiveUI();
+  const { record, startAdaptation, updateAdaptation } = useAdaptiveUI();
   const { formRef, events, trackingEnabled, recordEvent } = useTelemetry();
+  const { getConsentSignal, getConsentStartedAt } = useTelemetryContext();
   const router = useRouter();
-  const { score } = useCognitiveLoad();
+  const { score, recentEvents } = useCognitiveLoad();
   const [submissionMessage, setSubmissionMessage] = useState("");
-  const [dismissedPromptScore, setDismissedPromptScore] = useState<number | null>(
-    null
-  );
+  const pending = useRef<AbortController | null>(null);
+  const offerReady = trackingEnabled && score >= DEFAULT_COGNITIVE_LOAD_CONFIG.thresholds.high &&
+    (!record || (score >= DEFAULT_COGNITIVE_LOAD_CONFIG.thresholds.high + 10 &&
+      (recentEvents.at(-1)?.timestamp ?? 0) - record.timestamp >= adaptationCooldownMs));
+
+  useEffect(() => () => {
+    const request = pending.current;
+    pending.current = null;
+    request?.abort();
+  }, []);
+  useEffect(() => {
+    if (record?.rollback) document.querySelector<HTMLElement>("main h1")?.focus();
+  }, [record?.rollback]);
   const [isAdapting, setIsAdapting] = useState(false);
   const [adaptationError, setAdaptationError] = useState("");
   const invalidAttemptCount = useRef(0);
+  const completed = useRef(false);
+  const formOpenedAt = useRef(0);
+  useEffect(() => { formOpenedAt.current = Date.now(); }, []);
   const {
     register,
     handleSubmit,
@@ -102,7 +119,6 @@ export default function ApplicationPage() {
         ...updatedValues,
         additionalInformation: updatedValues.additionalInformation ?? "",
       } as Partial<FinancialFormData>);
-      setSubmissionMessage("");
     });
 
     return () => subscription.unsubscribe();
@@ -114,6 +130,10 @@ export default function ApplicationPage() {
   }).length;
 
   const onSubmit = (data: FinancialFormData) => {
+    completed.current = true;
+    if (record?.appliedAt != null && !record.eventuallyCompleted) {
+      updateAdaptation(record.id, { eventuallyCompleted: true });
+    }
     invalidAttemptCount.current = 0;
     updateFormData(data);
     setSubmissionMessage(
@@ -129,29 +149,78 @@ export default function ApplicationPage() {
   };
 
   const onReset = () => {
+    completed.current = false;
     reset({ ...defaultFormData });
     resetFormData();
     setSubmissionMessage("");
     invalidAttemptCount.current = 0;
   };
 
-  const simplifyForm = async () => {
-    setIsAdapting(true);
-    setAdaptationError("");
+  const createDecision = (trigger: AdaptationRecord["trigger"], accepted: boolean): AdaptationRecord => {
+    const timestamp = Date.now();
+    const duration = baselineDuration(timestamp, formOpenedAt.current, getConsentStartedAt());
+    return {
+      id: crypto.randomUUID(),
+      timestamp,
+      origin: "live",
+      signals: trackingEnabled ? [...new Set(recentEvents.map(({ type }) => type))] : [],
+      trigger,
+      reason: null,
+      mode: null,
+      source: null,
+      latencyMs: null,
+      validation: null,
+      acceptance: accepted ? "accepted" : "declined",
+      baseline: accepted && duration != null ? measureObservation(
+        events, timestamp - duration,
+        Math.round(completedFields * 100 / requiredFields.length), completed.current, duration
+      ) : null,
+      post: null,
+      outcome: null,
+      eventuallyCompleted: false,
+      rollback: false,
+      phase: accepted ? "requesting" : "declined",
+      appliedAt: null,
+    };
+  };
+
+  const simplifyForm = async (trigger: AdaptationRecord["trigger"]) => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const consent = getConsentSignal();
+    const abortForConsent = () => controller.abort(consent?.reason);
+    const decision = createDecision(trigger, true);
+    pending.current = controller;
     try {
-      const response = trackingEnabled
-        ? await requestAdaptiveUI({ score, events })
-        : { uiSpec: DEFAULT_ADAPTIVE_UI_SPEC, reason: "general" as const };
-      setAdaptation(response.uiSpec, response.reason, score);
-      router.push("/simplified");
-    } catch (error) {
-      setAdaptationError(
-        error instanceof Error
-          ? error.message
-          : "The simplified layout could not be prepared."
-      );
+      if (consent?.aborted) abortForConsent();
+      else consent?.addEventListener("abort", abortForConsent, { once: true });
+      startAdaptation(decision);
+      setIsAdapting(true);
+      setAdaptationError("");
+      const response = consent
+        ? await requestAdaptiveUI({ score, events: recentEvents }, { signal })
+        : { uiSpec: DEFAULT_ADAPTIVE_UI_SPEC, reason: "general", source: "local_fallback", latencyMs: null, validation: "valid" } as const;
+      signal.throwIfAborted();
+      if (updateAdaptation(decision.id, {
+        reason: response.reason,
+        mode: response.uiSpec.mode,
+        source: response.source,
+        latencyMs: response.latencyMs,
+        validation: response.validation,
+        phase: decision.baseline?.score == null ? "evaluated" : "observing",
+        outcome: decision.baseline?.score == null ? "inconclusive" : "observing",
+        appliedAt: Date.now(),
+      }, response.uiSpec)) router.push("/simplified");
+    } catch {
+      updateAdaptation(decision.id, { phase: "canceled" });
+      if (!signal.aborted) setAdaptationError("The simplified layout could not be prepared.");
     } finally {
-      setIsAdapting(false);
+      consent?.removeEventListener("abort", abortForConsent);
+      if (pending.current === controller) {
+        pending.current = null;
+        setIsAdapting(false);
+      }
     }
   };
 
@@ -172,7 +241,7 @@ export default function ApplicationPage() {
               variant="outline"
               size="sm"
               isLoading={isAdapting}
-              onClick={() => void simplifyForm()}
+              onClick={() => void simplifyForm("manual")}
               rightIcon={<Wand2 className="h-3.5 w-3.5 text-aura-600" />}
             >
               Switch to Simplified Wizard
@@ -188,8 +257,7 @@ export default function ApplicationPage() {
           </p>
         )}
 
-        {score >= DEFAULT_COGNITIVE_LOAD_CONFIG.thresholds.high &&
-          dismissedPromptScore !== score && (
+        {offerReady && (
             <Card role="status" aria-live="polite">
               <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-sm text-slate-700">
@@ -202,7 +270,7 @@ export default function ApplicationPage() {
                     size="sm"
                     variant="accent"
                     isLoading={isAdapting}
-                    onClick={() => void simplifyForm()}
+                    onClick={() => void simplifyForm("friction")}
                   >
                     Simplify my form
                   </Button>
@@ -210,7 +278,7 @@ export default function ApplicationPage() {
                     type="button"
                     size="sm"
                     variant="ghost"
-                    onClick={() => setDismissedPromptScore(score)}
+                    onClick={() => startAdaptation(createDecision("friction", false))}
                   >
                     Not now
                   </Button>

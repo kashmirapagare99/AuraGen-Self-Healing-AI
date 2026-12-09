@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Activity, ArrowRight, Download, MousePointerClick, Database, TrendingUp } from "lucide-react";
 import { AccessibilityControls } from "@/components/accessibility/AccessibilityControls";
@@ -21,6 +21,9 @@ import { useAdaptiveUI } from "@/contexts/AdaptiveUIContext";
 import { useTelemetryContext } from "@/contexts/TelemetryContext";
 import { FrictionEvent, FrictionEventType } from "@/types/friction";
 import { scoreCognitiveLoad } from "@/utils/cognitive-load";
+import { compareObservations } from "@/utils/adaptation-outcome";
+import { csvDownloadUrl } from "@/utils/csv";
+import { useCognitiveLoad } from "@/hooks/useCognitiveLoad";
 import { requestMetricsSummary, type MetricsSummary } from "@/services/api";
 
 const displayedEvents = 20;
@@ -32,13 +35,12 @@ function countEvents(
   return events.filter((event) => types.includes(event.type)).length;
 }
 
-function toCsvCell(value: string | number) {
-  return `"${String(value).replaceAll('"', '""')}"`;
-}
-
 export default function AnalyticsPage() {
   const { events, trackingEnabled } = useTelemetryContext();
-  const { beforeScore, adaptedAt } = useAdaptiveUI();
+  const { record } = useAdaptiveUI();
+  const before = record?.baseline ?? null;
+  const after = record?.post ?? null;
+  const { change, percentReduction } = compareObservations(before, after);
   const [metricsSummary, setMetricsSummary] = useState<MetricsSummary | null>(null);
   const [summaryLoaded, setSummaryLoaded] = useState(false);
   const [summaryError, setSummaryError] = useState<string | null>(null);
@@ -72,7 +74,7 @@ export default function AnalyticsPage() {
     };
   }, []);
 
-  const currentScore = useMemo(() => scoreCognitiveLoad(events).score, [events]);
+  const { score: currentScore } = useCognitiveLoad();
   const visibleEvents = events.slice(-displayedEvents);
   const startIndex = events.length - visibleEvents.length;
   const clicks = countEvents(visibleEvents, ["repeated_click"]);
@@ -99,43 +101,21 @@ export default function AnalyticsPage() {
       value: types.includes(event.type) ? 1 : 0,
     }));
 
-  const beforeEvents =
-    adaptedAt === null
-      ? []
-      : events.filter((event) => event.timestamp < adaptedAt);
-  const afterEvents =
-    adaptedAt === null
-      ? []
-      : events.filter((event) => event.timestamp >= adaptedAt);
-
-  const exportRows: (string | number)[][] = [
-    ["Metric", "Before adaptation", "After adaptation"],
-    [
-      "Prototype heuristic score",
-      beforeScore ?? "Not recorded",
-      adaptedAt === null
-        ? "Not available"
-        : scoreCognitiveLoad(afterEvents).score,
-    ],
-    ["Telemetry event count", beforeEvents.length, afterEvents.length],
-    [
-      "Repeated clicks",
-      countEvents(beforeEvents, ["repeated_click"]),
-      countEvents(afterEvents, ["repeated_click"]),
-    ],
-    [
-      "Hesitation signals",
-      countEvents(beforeEvents, ["extended_hesitation", "long_pause"]),
-      countEvents(afterEvents, ["extended_hesitation", "long_pause"]),
-    ],
-    [
-      "Validation errors",
-      countEvents(beforeEvents, ["validation_error", "repeated_attempt"]),
-      countEvents(afterEvents, ["validation_error", "repeated_attempt"]),
-    ],
-  ];
-  const csv = exportRows.map((row) => row.map(toCsvCell).join(",")).join("\r\n");
-  const csvDownloadHref = `data:text/csv;charset=utf-8,${encodeURIComponent(csv)}`;
+  const rows = [
+    ["Friction proxy score", before?.score ?? null, after?.score ?? null],
+    ["Validation attempts", before?.validationAttempts ?? null, after?.validationAttempts ?? null],
+    ["Form progress (%)", before?.progress ?? null, after?.progress ?? null],
+    ["Completed by window end", before?.completed == null ? null : String(before.completed), after?.completed == null ? null : String(after.completed)],
+  ] as const;
+  const csvDownloadHref = csvDownloadUrl([
+    ["Live session metric", "Before adaptation", "After adaptation"],
+    ...rows,
+    ["Score change", null, change],
+    ["Percent reduction", null, percentReduction],
+    ["Outcome", null, record?.outcome ?? null],
+    ["Eventual completion", null, record?.appliedAt == null ? null : String(record.eventuallyCompleted)],
+    ["Rolled back", null, record?.appliedAt == null ? null : String(record.rollback)],
+  ]);
 
   return (
     <DashboardLayout>
@@ -362,28 +342,19 @@ export default function AnalyticsPage() {
           <CardHeader>
             <CardTitle className="text-base">Before/after adaptation</CardTitle>
             <CardDescription>
-              Compares the score captured when the current adaptive layout was
-              selected with events recorded afterward.
+              Live comparisons use equal consented windows of 5 to 30 seconds with at least two interaction timestamps each. The score is an interaction friction proxy.
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
-            <MetricValue
-              label="Before"
-              value={beforeScore === null ? "Not recorded" : `${beforeScore} / 100`}
-            />
-            <MetricValue
-              label="After"
-              value={
-                adaptedAt === null
-                  ? "Not available"
-                  : `${scoreCognitiveLoad(afterEvents).score} / 100`
-              }
-            />
-            <p className="text-sm text-slate-600 sm:col-span-2">
-              Before events: {beforeEvents.length}. After events:{" "}
-              {afterEvents.length}. The export includes event counts and these
-              heuristic scores, never form values.
-            </p>
+            {rows.map(([label, baseline, post]) => (
+              <MetricValue key={label} label={label}
+                value={`${baseline ?? "Unavailable"} → ${post ?? "Unavailable"}`} />
+            ))}
+            <MetricValue label="Score change" value={change == null ? "Unavailable" : String(change)} />
+            <MetricValue label="Percent reduction" value={percentReduction == null ? "Unavailable" : `${percentReduction.toFixed(1)}%`} />
+            <MetricValue label="Local outcome" value={record?.outcome?.replaceAll("_", " ") ?? "Unavailable"} />
+            <MetricValue label="Eventual completion" value={record?.appliedAt == null ? "Unavailable" : record.eventuallyCompleted ? "Yes" : "No"} />
+            <MetricValue label="Rolled back" value={record?.appliedAt == null ? "Unavailable" : record.rollback ? "Yes" : "No"} />
           </CardContent>
         </Card>
 

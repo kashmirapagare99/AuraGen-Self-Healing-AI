@@ -18,7 +18,9 @@ import { Badge } from "@/components/ui/Badge";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { UISpecRenderer } from "@/components/adaptive/UISpecRenderer";
 import { useAdaptiveUI } from "@/contexts/AdaptiveUIContext";
-import { AdaptiveUIReason, reportOutcome, type OutcomeRequest } from "@/services/api";
+import { AdaptiveUIReason, reportOutcome } from "@/services/api";
+import { useTelemetryContext } from "@/contexts/TelemetryContext";
+import { compareObservations, measureObservation, observationWindowMs } from "@/utils/adaptation-outcome";
 import { useFormState } from "@/contexts/FormStateContext";
 import { useTelemetry } from "@/hooks/useTelemetry";
 import {
@@ -28,7 +30,6 @@ import {
   FinancialFormInput,
 } from "@/types/form";
 import { getValidationAttemptEventTypes } from "@/utils/telemetry";
-import { scoreCognitiveLoad } from "@/utils/cognitive-load";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 
 const adaptationReasonText: Record<AdaptiveUIReason, string> = {
@@ -40,19 +41,18 @@ const adaptationReasonText: Record<AdaptiveUIReason, string> = {
 
 export default function SimplifiedPage() {
   const { formData, updateFormData, resetFormData } = useFormState();
-  const {
-    uiSpec: spec,
-    reason,
-    beforeScore,
-    adaptedAt,
-  } = useAdaptiveUI();
+  const { uiSpec: spec, record, updateAdaptation, claimOutcome } = useAdaptiveUI();
+  const reason = record?.reason ?? "general";
+  const { getConsentSignal, getConsentStartedAt } = useTelemetryContext();
   const { formRef, events, trackingEnabled, recordEvent } = useTelemetry();
   const [oneQuestionMode, setOneQuestionMode] = useState(
     spec.mode === "one_question"
   );
   const [stepIndex, setStepIndex] = useState(0);
   const [submissionMessage, setSubmissionMessage] = useState("");
-  const [outcomeReported, setOutcomeReported] = useState(false);
+  const completedAt = useRef<number | null>(null);
+  const observationStart = useRef<{ id: string; timestamp: number } | null>(null);
+  const progress = useRef<number | null>(null);
   const invalidAttemptCount = useRef(0);
   const stepHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousStepState = useRef({ stepIndex, oneQuestionMode });
@@ -70,7 +70,6 @@ export default function SimplifiedPage() {
         ...updatedValues,
         additionalInformation: updatedValues.additionalInformation ?? "",
       } as Partial<FinancialFormData>);
-      setSubmissionMessage("");
     });
 
     return () => subscription.unsubscribe();
@@ -84,7 +83,7 @@ export default function SimplifiedPage() {
       .filter((step) => step.id !== "review")
       .flatMap((step) =>
         step.fields.map((field) => ({
-          id: `${step.id}-${field.key.toLowerCase()}`,
+          id: `question-${field.key.toLowerCase()}`,
           title: field.label,
           fields: [field],
         }))
@@ -104,15 +103,61 @@ export default function SimplifiedPage() {
   const currentStep = visibleSteps[stepIndex];
   const allFields = spec.steps.flatMap((step) => step.fields);
   const isReviewStep = currentStep?.id === "review";
-  const postAdaptationEvents =
-    adaptedAt === null
-      ? []
-      : events.filter((event) => event.timestamp >= adaptedAt);
-  const postAdaptationScore = scoreCognitiveLoad(postAdaptationEvents).score;
-  const selfHealingCheckReady =
-    trackingEnabled &&
-    beforeScore !== null &&
-    postAdaptationEvents.length >= 3;
+  const requiredFields = allFields.filter(({ key }) => key !== "additionalInformation");
+  const progressPercent = Math.round(requiredFields.filter(({ key }) => {
+    const value = values[key];
+    return typeof value === "boolean" ? value : value !== "" && value != null;
+  }).length * 100 / requiredFields.length);
+
+  useEffect(() => {
+    const start = observationStart.current;
+    if (!start || start.id !== record?.id || Date.now() < start.timestamp + (record.baseline?.durationMs ?? 0)) {
+      progress.current = progressPercent;
+    }
+  }, [progressPercent, record]);
+  useEffect(() => { stepHeadingRef.current?.focus(); }, []);
+
+  useEffect(() => {
+    if (record?.outcome !== "observing" || record.appliedAt == null) return;
+    const { id, baseline, mode, reason } = record;
+    const consent = getConsentSignal();
+    const consentStartedAt = getConsentStartedAt();
+    const markInconclusive = () => updateAdaptation(id, { outcome: "inconclusive", phase: "evaluated" });
+    if (!trackingEnabled || !consent || consent.aborted || !baseline ||
+        consentStartedAt == null || consentStartedAt > record.timestamp - baseline.durationMs) {
+      markInconclusive();
+      return;
+    }
+    if (observationStart.current?.id !== id) {
+      observationStart.current = { id, timestamp: Date.now() };
+    }
+    const start = observationStart.current.timestamp;
+    const deadline = start + baseline.durationMs;
+    consent.addEventListener("abort", markInconclusive, { once: true });
+    const timer = window.setTimeout(() => {
+      if (consent.aborted) return;
+      const completedInWindow = completedAt.current != null && completedAt.current < deadline;
+      const post = measureObservation(events, start, progress.current, completedInWindow, baseline.durationMs);
+      const result = compareObservations(baseline, post);
+      if (!updateAdaptation(id, { post, outcome: result.status, phase: "evaluated" })) return;
+      if (result.status === "inconclusive" || baseline.score == null || post.score == null || !mode || !reason || !claimOutcome(id)) return;
+      void reportOutcome({ mode, reason, beforeScore: baseline.score, afterScore: post.score }, { signal: consent })
+        .catch(() => {});
+    }, Math.max(0, deadline - Date.now()));
+    return () => {
+      window.clearTimeout(timer);
+      consent.removeEventListener("abort", markInconclusive);
+    };
+  }, [record, trackingEnabled, events, getConsentSignal, getConsentStartedAt, updateAdaptation, claimOutcome]);
+
+  const markRollback = () => {
+    if (!record || record.appliedAt == null) return;
+    updateAdaptation(record.id, {
+      rollback: true,
+      phase: "evaluated",
+      outcome: record.outcome === "observing" ? "inconclusive" : record.outcome,
+    });
+  };
 
   useEffect(() => {
     const previous = previousStepState.current;
@@ -132,34 +177,16 @@ export default function SimplifiedPage() {
     );
   };
 
-  const onValidSubmit = async (data: FinancialFormData) => {
+  const onValidSubmit = (data: FinancialFormData) => {
     invalidAttemptCount.current = 0;
     updateFormData(data);
     setSubmissionMessage(
       "Your application passed local validation. No information was sent."
     );
 
-    if (!outcomeReported && beforeScore !== null && trackingEnabled) {
-      const outcome: OutcomeRequest = {
-        reason,
-        mode: spec.mode,
-        beforeScore,
-        afterScore: postAdaptationScore,
-      };
-      try {
-        const reported = await reportOutcome(outcome);
-        if (reported) {
-          setOutcomeReported(true);
-        } else {
-          setSubmissionMessage(
-            "Your application passed local validation. The optional outcome API is not configured; no application details were sent."
-          );
-        }
-      } catch {
-        setSubmissionMessage(
-          "Your application passed local validation, but outcome metrics could not be recorded. No application details were sent."
-        );
-      }
+    completedAt.current ??= Date.now();
+    if (record?.appliedAt != null && !record.eventuallyCompleted) {
+      updateAdaptation(record.id, { eventuallyCompleted: true });
     }
   };
 
@@ -196,11 +223,9 @@ export default function SimplifiedPage() {
     if (!section) return;
 
     const index = visibleSteps.findIndex(
-      (step) =>
-        step.id === sectionId ||
-        step.fields.some((field) =>
-          section.fields.some((sectionField) => sectionField.key === field.key)
-        )
+      (step) => step.fields.some((field) =>
+        section.fields.some((sectionField) => sectionField.key === field.key)
+      )
     );
     if (index >= 0) setStepIndex(index);
   };
@@ -226,6 +251,7 @@ export default function SimplifiedPage() {
           actions={
             <ButtonLink
               href="/application"
+              onClick={markRollback}
               variant="outline"
               size="sm"
               leftIcon={<ArrowLeft className="h-3.5 w-3.5" />}
@@ -272,7 +298,7 @@ export default function SimplifiedPage() {
           </CardContent>
         </Card>
 
-        {beforeScore !== null && (
+        {record?.appliedAt != null && (
           <Card role="status" aria-live="polite">
             <CardHeader>
               <CardTitle>Self-healing check</CardTitle>
@@ -282,43 +308,16 @@ export default function SimplifiedPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {selfHealingCheckReady ? (
-                postAdaptationScore < beforeScore ? (
-                  <p className="text-sm text-emerald-700">
-                    The prototype score decreased from {beforeScore} to{" "}
-                    {postAdaptationScore} after the adaptation.
-                  </p>
-                ) : (
-                  <>
-                    <p className="text-sm text-slate-700">
-                      The prototype score did not improve ({beforeScore} before,
-                      {` ${postAdaptationScore} after`}). You can revert or try
-                      another layout.
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => {
-                          setOneQuestionMode(true);
-                          setStepIndex(0);
-                        }}
-                      >
-                        Try one question at a time
-                      </Button>
-                      <ButtonLink href="/application" variant="secondary">
-                        Return to complex form
-                      </ButtonLink>
-                    </div>
-                  </>
-                )
-              ) : (
-                <p className="text-sm text-slate-600">
-                  {trackingEnabled
-                    ? "Continue using this layout to collect a few privacy-safe interaction events before comparing scores."
-                    : "Enable optional interaction tracking to measure the prototype score after adaptation."}
-                </p>
-              )}
+              <p className="text-sm text-slate-700">
+                {record.outcome === "observing" && `Observing ${Math.round((record.baseline?.durationMs ?? observationWindowMs) / 1000)} seconds of consented interactions.`}
+                {record.outcome === "inconclusive" && "Inconclusive. A comparable pair of interaction windows is unavailable."}
+                {record.outcome === "lower_friction" && `Lower friction proxy score (${record.baseline?.score} before, ${record.post?.score} after).`}
+                {record.outcome === "unchanged_or_higher" && `Friction proxy score was unchanged or higher (${record.baseline?.score} before, ${record.post?.score} after).`}
+              </p>
+              <p className="text-sm text-slate-600">Local evaluation. You can continue here or return with your draft.</p>
+              <ButtonLink href="/application" onClick={markRollback} variant="secondary">
+                Return to complex form
+              </ButtonLink>
             </CardContent>
           </Card>
         )}
@@ -330,6 +329,9 @@ export default function SimplifiedPage() {
                 type="checkbox"
                 checked={oneQuestionMode}
                 onChange={(event) => {
+                  if (record?.outcome === "observing") {
+                    updateAdaptation(record.id, { phase: "evaluated", outcome: "inconclusive" });
+                  }
                   setOneQuestionMode(event.target.checked);
                   setStepIndex(0);
                 }}
@@ -349,6 +351,7 @@ export default function SimplifiedPage() {
           className="space-y-6"
           noValidate
           onSubmit={onFormSubmit}
+          onChange={() => setSubmissionMessage("")}
         >
           <FormProvider {...methods}>
             <Card>

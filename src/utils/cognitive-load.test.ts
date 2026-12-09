@@ -44,3 +44,11 @@ describe("scoreCognitiveLoad", () => {
     ).toThrow(RangeError);
   });
 });
+
+it("does not score reading time or multiple signals from the same idle pause", () => {
+  expect(scoreCognitiveLoad([
+    { type: "field_time", timestamp: 1, durationMs: 30_000 },
+    { type: "extended_hesitation", timestamp: 1, durationMs: 30_000 },
+    { type: "long_pause", timestamp: 1, durationMs: 30_000 },
+  ]).score).toBe(0);
+});
